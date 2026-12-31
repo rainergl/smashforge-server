@@ -184,6 +184,59 @@ mod tests {
     }
 
     #[test]
+    fn nestor_bloody_roar_alien_phase2_and_beast_drive() {
+        let cfg = MatchConfig {
+            training: true,
+            items_enabled: false,
+            ..MatchConfig::default()
+        };
+        let mut engine = MatchEngine::new(cfg, &two_player_slots(false), 42);
+        engine.fighters[0].x = 1520.0;
+        engine.fighters[0].y = 1090.0;
+        engine.fighters[0].facing = 1;
+        engine.fighters[0].invuln = 0;
+        engine.fighters[1].x = 1820.0;
+        engine.fighters[1].y = 1090.0;
+        engine.fighters[1].facing = -1;
+        engine.fighters[1].invuln = 0;
+
+        // 1. Activate Néstor Modo Alien (Phase 2)
+        engine.fighters[0].ult_meter = 100.0;
+        let mut ult = NetInput::empty();
+        ult.set(NetInput::BTN_ULTIMATE, true);
+        engine.step(&[ult, NetInput::empty()]);
+        assert!(
+            engine.fighters[0].transform_timer >= 580,
+            "Néstor ultimate should activate Modo Alien Phase 2"
+        );
+
+        // Wait for transform attack frames to end
+        for _ in 0..35 {
+            engine.step(&[NetInput::empty(), NetInput::empty()]);
+        }
+
+        // 2. Neutral attack in Modo Alien upgrades to Onda Calígulas (4 piercing notes!)
+        let mut spec = NetInput::empty();
+        spec.set(NetInput::BTN_SPECIAL, true);
+        engine.step(&[spec, NetInput::empty()]);
+        assert_eq!(engine.projectiles.len(), 4, "Onda Calígulas spawns 4 piercing notes");
+        assert!(engine.projectiles[0].pierce, "Onda Calígulas notes must pierce");
+
+        // Wait for Onda Calígulas cooldown + Beast Drive window
+        for _ in 0..75 {
+            engine.step(&[NetInput::empty(), NetInput::empty()]);
+        }
+        engine.projectiles.clear();
+
+        // 3. Pressing Ultimate again in Phase 2 unleashes Sinfonía Calígulas Beast Drive!
+        let mut drive = NetInput::empty();
+        drive.set(NetInput::BTN_ULTIMATE, true);
+        engine.step(&[drive, NetInput::empty()]);
+        assert_eq!(engine.fighters[0].transform_timer, 0, "Beast Drive consumes Phase 2 bar");
+        assert_eq!(engine.projectiles.len(), 7, "Sinfonía Calígulas spawns 7 piercing fan notes");
+    }
+
+    #[test]
     fn binary_protocol_roundtrip_and_compact_input_size() {
         let mut inp = NetInput::empty();
         inp.set(NetInput::BTN_RIGHT | NetInput::BTN_JUMP, true);

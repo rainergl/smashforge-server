@@ -779,7 +779,15 @@ impl crate::engine::MatchEngine {
         }
 
         let level_spd = 1.0 + (self.fighters[idx].level.saturating_sub(1) as f32) * 0.025;
-        let boost = (if self.fighters[idx].transform_timer > 0 { 1.28 } else { 1.0 })
+        let tf_spd = if self.fighters[idx].transform_timer > 0 {
+            match self.fighters[idx].fighter_id {
+                FighterId::NestorShores => 1.22,
+                FighterId::JampieroFisico => 1.26,
+            }
+        } else {
+            1.0
+        };
+        let boost = tf_spd
             * (if self.fighters[idx].speed_buff_timer > 0 { 1.32 } else { 1.0 })
             * level_spd;
         let speed = self.fighters[idx].stats.speed * 1.16 * boost;
@@ -912,10 +920,16 @@ impl crate::engine::MatchEngine {
                     f.grounded = false;
                     f.coyote_timer = 0;
                     f.standing_platform = None;
+                    // Modo Alien (Néstor Fase 2) grants 4 total jumps (cosmic low-gravity mobility!)
+                    let effective_max_jumps = if f.transform_timer > 0 && f.fighter_id == FighterId::NestorShores {
+                        f.stats.max_jumps.saturating_add(1)
+                    } else {
+                        f.stats.max_jumps
+                    };
                     f.jumps_left = if is_air_jump {
                         f.jumps_left.saturating_sub(1)
                     } else {
-                        f.stats.max_jumps.saturating_sub(1)
+                        effective_max_jumps.saturating_sub(1)
                     };
                     f.input_buf.jump = 0;
                     f.squash_x = 0.78;
@@ -950,10 +964,11 @@ impl crate::engine::MatchEngine {
                     }
                 }
 
-                // 3-Attack System (Basic / Unique / Special-Ultimate) with Input Buffer
+                // 3-Attack System (Basic / Unique / Special-Ultimate + Bloody Roar Beast Drive in Phase 2!)
                 if f.attack_timer == 0 {
                     if f.input_buf.ultimate > 0 {
-                        if f.ult_meter >= 100.0 && f.cooldowns.ultimate == 0.0 {
+                        let can_beast_drive = f.transform_timer > 60 && f.cooldowns.ultimate <= 4.1;
+                        if (f.ult_meter >= 100.0 && f.cooldowns.ultimate == 0.0) || can_beast_drive {
                             f.input_buf.ultimate = 0;
                             power_to_trigger = Some(PowerSlot::Ultimate);
                         } else if f.cooldowns.up == 0.0 {
@@ -1014,7 +1029,16 @@ impl crate::engine::MatchEngine {
                 self.sound_events.push(SoundEvent::FastFall { pan });
             }
             f.was_fast_falling = fast_falling;
-            let grav = GRAVITY * if fast_falling { 1.45 } else { 1.0 };
+            // Modo Alien (Néstor Fase 2): lighter alien levitation gravity unless fast-falling!
+            let alien_grav = if !fast_falling
+                && f.transform_timer > 0
+                && f.fighter_id == FighterId::NestorShores
+            {
+                0.86
+            } else {
+                1.0
+            };
+            let grav = GRAVITY * alien_grav * if fast_falling { 1.45 } else { 1.0 };
             let cap = if fast_falling { FAST_FALL } else { MAX_FALL };
             f.vy = (f.vy + grav).min(cap);
             f.pre_land_vy = f.vy;
@@ -1191,11 +1215,21 @@ impl crate::engine::MatchEngine {
         let f = &self.fighters[idx];
         let level_atk = 1.0 + (f.level.saturating_sub(1) as f32) * 0.045;
         let buff_atk = if f.power_buff_timer > 0 { 1.42 } else { 1.0 };
-        let atk_mult = f.stats.attack_power
-            * (if f.transform_timer > 0 { 1.35 } else { 1.0 })
-            * level_atk
-            * buff_atk;
-        let kb_mult = if f.power_buff_timer > 0 { 1.25 } else { 1.0 };
+        let tf_atk = if f.transform_timer > 0 {
+            match f.fighter_id {
+                FighterId::NestorShores => 1.22,
+                FighterId::JampieroFisico => 1.32,
+            }
+        } else {
+            1.0
+        };
+        let atk_mult = f.stats.attack_power * tf_atk * level_atk * buff_atk;
+        let tf_kb = if f.transform_timer > 0 && f.fighter_id == FighterId::JampieroFisico {
+            1.16
+        } else {
+            1.0
+        };
+        let kb_mult = (if f.power_buff_timer > 0 { 1.25 } else { 1.0 }) * tf_kb;
         let reach = f.w * 1.3;
         let pi = std::f32::consts::PI;
 
@@ -1298,14 +1332,31 @@ impl crate::engine::MatchEngine {
 
     pub(crate) fn trigger_power(&mut self, idx: usize, slot: PowerSlot, input: ResolvedInput) {
         let is_ult = slot == PowerSlot::Ultimate;
+        let fighter_id = self.fighters[idx].fighter_id;
+        let spec = fighter_id.spec();
         let power = self.fighters[idx].powers.by_slot(slot).clone();
         let transformed = self.fighters[idx].transform_timer > 0;
+        let is_beast_drive = is_ult && transformed && power.kind == PowerType::Transform;
         let effective = power.scaled(is_ult, transformed);
 
         let (fx, fy, fw, fh, facing) = {
             let f = &mut self.fighters[idx];
-            f.cooldowns.set(slot, power.cooldown.max(0.4));
-            if is_ult {
+            f.cooldowns.set(slot, if is_beast_drive { 1.2 } else { power.cooldown.max(0.4) });
+            if is_beast_drive {
+                // Bloody Roar Beast Drive consumes remaining Phase 2 energy for a dramatic finisher!
+                f.transform_timer = 0;
+                f.ult_meter = 0.0;
+                f.invuln = f.invuln.max(24);
+                self.vfx_events.push(VfxEvent::Popup {
+                    x: f.x,
+                    y: f.y - f.h * 0.98,
+                    text: format!("¡{}!", spec.beast_drive_name.to_uppercase()),
+                    color: spec.transform_color,
+                });
+                self.hitstop = self.hitstop.max(6);
+                self.shake = self.shake.max(13.0);
+                self.camera_punch = self.camera_punch.max(0.15);
+            } else if is_ult {
                 f.ult_meter = 0.0;
                 self.vfx_events.push(VfxEvent::Popup {
                     x: f.x,
@@ -1313,14 +1364,22 @@ impl crate::engine::MatchEngine {
                     text: format!("¡{}!", power.name.to_uppercase()),
                     color: power.color,
                 });
-                self.shake = self.shake.max(9.0);
-                self.camera_punch = self.camera_punch.max(0.11);
+                self.shake = self.shake.max(11.0);
+                self.camera_punch = self.camera_punch.max(0.13);
             } else {
+                let label = if transformed && slot == PowerSlot::Neutral {
+                    match fighter_id {
+                        FighterId::NestorShores => "Onda Calígulas".to_string(),
+                        FighterId::JampieroFisico => "Zarpa Ígnea".to_string(),
+                    }
+                } else {
+                    power.name.clone()
+                };
                 self.vfx_events.push(VfxEvent::Popup {
                     x: f.x,
                     y: f.y - f.h * 0.85,
-                    text: power.name.clone(),
-                    color: power.color,
+                    text: label,
+                    color: if transformed { spec.transform_color } else { power.color },
                 });
             }
             f.attack_hit_mask = 0;
@@ -1343,13 +1402,22 @@ impl crate::engine::MatchEngine {
 
         match power.kind {
             PowerType::MusicNotes => {
-                let count = if is_ult { 7 } else { 3 };
+                // In Modo Alien (Phase 2), Notas Musicales evolves into Onda Calígulas (4 piercing mint-gold notes!)
+                let alien_upgrade = transformed && fighter_id == FighterId::NestorShores;
+                let count = if is_ult { 7 } else if alien_upgrade { 4 } else { 3 };
                 for i in 0..count {
                     let fi = i as f32;
                     let half = (count - 1) as f32 * 0.5;
                     let spread = (fi - half) * if is_ult { 0.15 } else { 0.13 };
-                    let speed = effective.speed * (0.9 + ((i % 3) as f32) * 0.12);
+                    let speed = effective.speed * (if alien_upgrade { 1.12 } else { 1.0 }) * (0.9 + ((i % 3) as f32) * 0.12);
                     let start_y = fy - 10.0 + (fi - half) * 16.0;
+                    let note_col = if alien_upgrade {
+                        if i % 2 == 0 { 0x28E0B0 } else { 0xFFD60A }
+                    } else if i % 2 == 0 {
+                        effective.color
+                    } else {
+                        0xFFFFFF
+                    };
                     self.projectiles.push(Projectile {
                         owner,
                         kind: ProjectileKind::MusicNote {
@@ -1360,20 +1428,20 @@ impl crate::engine::MatchEngine {
                         base_y: start_y,
                         vx: dir_f * speed,
                         vy: spread * 5.8,
-                        wave_amp: if is_ult { 20.0 } else { 13.0 },
+                        wave_amp: if is_ult { 20.0 } else if alien_upgrade { 16.0 } else { 13.0 },
                         wave_freq: 0.22 + ((i % 2) as f32) * 0.06,
                         phase: fi * 1.1,
                         age: 0,
-                        radius: (effective.size * if is_ult { 1.2 } else { 1.0 }).max(16.0),
+                        radius: (effective.size * if is_ult { 1.2 } else if alien_upgrade { 1.12 } else { 1.0 }).max(16.0),
                         damage: effective.damage,
-                        kb: effective.knockback,
-                        color: if i % 2 == 0 { effective.color } else { 0xFFFFFF },
-                        life: if is_ult { 145 } else { 105 },
-                        pierce: is_ult,
+                        kb: effective.knockback * if alien_upgrade { 1.15 } else { 1.0 },
+                        color: note_col,
+                        life: if is_ult { 145 } else if alien_upgrade { 125 } else { 105 },
+                        pierce: is_ult || alien_upgrade,
                         hit_mask: 0,
                     });
                 }
-                self.sound_events.push(SoundEvent::MusicNotes { is_ult, pan });
+                self.sound_events.push(SoundEvent::MusicNotes { is_ult: is_ult || alien_upgrade, pan });
             }
             PowerType::FreezeFlash => {
                 let freeze_frames = if is_ult { 170 } else { 125 };
@@ -1497,17 +1565,25 @@ impl crate::engine::MatchEngine {
                 });
             }
             PowerType::DashStrike => {
+                // In Modo Tigre (Phase 2), Embestida Feroz upgrades into Zarpa Ígnea (longer, faster, stronger!)
+                let tiger_upgrade = transformed && fighter_id == FighterId::JampieroFisico;
                 let up_bias = if slot == PowerSlot::Up || input.up {
                     -0.68
                 } else {
                     -0.05
                 };
+                let spd_mult = if tiger_upgrade { 1.16 } else { 1.0 };
+                let mut dash_pow = effective;
+                if tiger_upgrade {
+                    dash_pow.damage = (dash_pow.damage * 1.15).round();
+                    dash_pow.knockback *= 1.18;
+                }
                 let f = &mut self.fighters[idx];
-                f.vx = dir_f * (effective.speed * 1.2);
-                f.vy = up_bias * effective.speed * 1.12;
-                f.dash_strike_timer = 15;
-                f.dash_power = Some(effective);
-                f.invuln = f.invuln.max(14);
+                f.vx = dir_f * (dash_pow.speed * 1.2 * spd_mult);
+                f.vy = up_bias * dash_pow.speed * 1.12;
+                f.dash_strike_timer = if tiger_upgrade { 18 } else { 15 };
+                f.dash_power = Some(dash_pow);
+                f.invuln = f.invuln.max(if tiger_upgrade { 18 } else { 14 });
                 self.sound_events.push(SoundEvent::MeatDash { pan });
             }
             PowerType::Shockwave => {
@@ -1533,18 +1609,109 @@ impl crate::engine::MatchEngine {
                 });
             }
             PowerType::Transform => {
-                let dur = 600;
-                {
-                    let f = &mut self.fighters[idx];
-                    f.transform_timer = dur;
-                    f.transform_color = Some(effective.color);
-                    f.invuln = f.invuln.max(30);
+                if is_beast_drive {
+                    // Bloody Roar BEAST DRIVE finishers!
+                    match fighter_id {
+                        FighterId::NestorShores => {
+                            // Sinfonía Calígulas: 7-note piercing mint-gold fan + cosmic shockwave!
+                            let count = 7;
+                            for i in 0..count {
+                                let fi = i as f32;
+                                let half = (count - 1) as f32 * 0.5;
+                                let spread = (fi - half) * 0.16;
+                                let speed = 16.5 * (0.92 + ((i % 3) as f32) * 0.12);
+                                let start_y = fy - 12.0 + (fi - half) * 18.0;
+                                self.projectiles.push(Projectile {
+                                    owner,
+                                    kind: ProjectileKind::MusicNote {
+                                        glyph_index: (i % 3) as u8,
+                                    },
+                                    x: fx + dir_f * (fw * 0.72 + fi * 12.0),
+                                    y: start_y,
+                                    base_y: start_y,
+                                    vx: dir_f * speed,
+                                    vy: spread * 6.0,
+                                    wave_amp: 22.0,
+                                    wave_freq: 0.24 + ((i % 2) as f32) * 0.05,
+                                    phase: fi * 1.0,
+                                    age: 0,
+                                    radius: 26.0,
+                                    damage: 16.0,
+                                    kb: 1.52,
+                                    color: if i % 2 == 0 { 0x28E0B0 } else { 0xFFD60A },
+                                    life: 150,
+                                    pierce: true,
+                                    hit_mask: 0,
+                                });
+                            }
+                            let mut sw = effective.clone();
+                            sw.color = 0x28E0B0;
+                            sw.damage = 14.0;
+                            sw.knockback = 1.45;
+                            sw.size = 135.0;
+                            self.spawn_shockwave(Some(owner), &sw, fx, fy, 0);
+                            self.sound_events.push(SoundEvent::MusicNotes { is_ult: true, pan });
+                            self.sound_events.push(SoundEvent::SubwooferBoom { pan });
+                        }
+                        FighterId::JampieroFisico => {
+                            // Furia del Tigre: blazing seismic tiger comet lunge + explosive roar blast!
+                            let mut drive = effective.clone();
+                            drive.color = 0xF97316;
+                            drive.damage = 22.0;
+                            drive.knockback = 1.62;
+                            drive.speed = 21.0;
+                            {
+                                let f = &mut self.fighters[idx];
+                                f.vx = dir_f * 24.5;
+                                f.vy = -1.6;
+                                f.dash_strike_timer = 19;
+                                f.dash_power = Some(drive.clone());
+                                f.attack_kind = Some(AttackKind::Dash);
+                                f.invuln = f.invuln.max(22);
+                            }
+                            let mut sw = drive;
+                            sw.damage = 14.0;
+                            sw.size = 140.0;
+                            self.spawn_shockwave(Some(owner), &sw, fx, fy, 0);
+                            self.sound_events.push(SoundEvent::TigerRoar { pan });
+                            self.sound_events.push(SoundEvent::MeatDash { pan });
+                        }
+                    }
+                } else {
+                    // Activate Phase 2 Transformation (10s base + extended by hits!)
+                    let dur = 600;
+                    {
+                        let f = &mut self.fighters[idx];
+                        f.transform_timer = dur;
+                        f.transform_color = Some(spec.transform_color);
+                        f.invuln = f.invuln.max(30);
+                        // Refill air jumps cleanly when transforming into Modo Alien!
+                        if fighter_id == FighterId::NestorShores {
+                            f.jumps_left = f.jumps_left.max(f.stats.max_jumps);
+                        }
+                    }
+                    self.hitstop = self.hitstop.max(6);
+                    let mut sw_pow = effective.clone();
+                    sw_pow.color = spec.transform_color;
+                    sw_pow.damage = (effective.damage * 0.6).round();
+                    sw_pow.size = 125.0;
+                    self.spawn_shockwave(Some(owner), &sw_pow, fx, fy, 0);
+                    self.vfx_events.push(VfxEvent::Burst {
+                        x: fx,
+                        y: fy,
+                        color: spec.transform_color,
+                        count: 20,
+                    });
+                    match fighter_id {
+                        FighterId::NestorShores => {
+                            self.sound_events.push(SoundEvent::GlamWarp { pan });
+                            self.sound_events.push(SoundEvent::SubwooferBoom { pan });
+                        }
+                        FighterId::JampieroFisico => {
+                            self.sound_events.push(SoundEvent::TigerRoar { pan });
+                        }
+                    }
                 }
-                let mut sw_pow = effective.clone();
-                sw_pow.damage = (effective.damage * 0.6).round();
-                sw_pow.size = 125.0;
-                self.spawn_shockwave(Some(owner), &sw_pow, fx, fy, 0);
-                self.sound_events.push(SoundEvent::TigerRoar { pan });
             }
             PowerType::Summon => {
                 self.summons.retain(|s| s.owner != owner);
@@ -1725,7 +1892,12 @@ impl crate::engine::MatchEngine {
         if let Some(att) = attacker {
             if att as usize != target_idx {
                 if let Some(af) = self.fighters.get_mut(att as usize) {
-                    af.ult_meter = (af.ult_meter + damage * 1.35).min(100.0);
+                    if af.transform_timer > 0 {
+                        // Bloody Roar momentum: landing hits in Phase 2 extends transformation by +0.6s (cap 12s)!
+                        af.transform_timer = af.transform_timer.saturating_add(36).min(720);
+                    } else {
+                        af.ult_meter = (af.ult_meter + damage * 1.35).min(100.0);
+                    }
                 }
             }
         }
@@ -1789,11 +1961,20 @@ impl crate::engine::MatchEngine {
 
         {
             let f = &mut self.fighters[target_idx];
-            f.vx = angle.cos() * launch_speed;
-            f.vy = angle.sin() * launch_speed - if angle.sin() > 0.5 { 0.0 } else { 2.6 };
-            f.grounded = false;
-            f.standing_platform = None;
-            f.hitstun = ((launch_speed * 1.95).round() as u16).clamp(10, 60);
+            // Modo Tigre light super-armor: resists hitstun from light pokes (< 8 dmg) while attacking!
+            let tiger_super_armor = f.transform_timer > 0
+                && f.fighter_id == FighterId::JampieroFisico
+                && f.attack_timer > 0
+                && damage < 8.0;
+            if tiger_super_armor {
+                f.vx += angle.cos() * (launch_speed * 0.25);
+            } else {
+                f.vx = angle.cos() * launch_speed;
+                f.vy = angle.sin() * launch_speed - if angle.sin() > 0.5 { 0.0 } else { 2.6 };
+                f.grounded = false;
+                f.standing_platform = None;
+                f.hitstun = ((launch_speed * 1.95).round() as u16).clamp(10, 60);
+            }
         }
 
         let heavy = damage >= 13.0 || launch_speed >= 18.0;
