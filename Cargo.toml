@@ -1,0 +1,31 @@
+﻿[workspace]
+resolver = "2"
+members = [
+    "crates/smashforge-core",
+    "crates/smashforge-server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+postcard = { version = "1.1", features = ["use-std"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "signal"] }
+tokio-tungstenite = "0.30"
+futures-util = "0.3"
+
+# Fast development profile optimized for future Bevy 3D compilation:
+# compile our crates fast, optimize third-party dependencies so gameplay runs at 60+ FPS even in debug.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+

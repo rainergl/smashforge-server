@@ -1,0 +1,11 @@
+[package]
+name = "smashforge-server"
+version.workspace = true
+edition.workspace = true
+description = "Authoritative 60Hz online multiplayer server (dual binary UDP + WebSocket) for SMASH FORGE"
+
+[dependencies]
+smashforge-core = { path = "../smashforge-core" }
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+futures-util.workspace = true

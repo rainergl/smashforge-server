@@ -1,0 +1,5 @@
+target/
+crates/smashforge-client/
+*.pdb
+*.apk
+.git/

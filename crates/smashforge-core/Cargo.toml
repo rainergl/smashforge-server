@@ -1,0 +1,9 @@
+[package]
+name = "smashforge-core"
+version.workspace = true
+edition.workspace = true
+description = "Deterministic 60Hz platform-fighter simulation, fighters, powers, stages, CPU AI, and binary network protocol for SMASH FORGE"
+
+[dependencies]
+serde.workspace = true
+postcard.workspace = true
