@@ -200,7 +200,17 @@ mod tests {
         engine.fighters[1].facing = -1;
         engine.fighters[1].invuln = 0;
 
-        // 1. Activate Néstor Modo Alien (Phase 2)
+        // 0. Pure 4-button rule: pressing Ultimate BEFORE 100% does NOT hijack into Up-Special!
+        engine.fighters[0].ult_meter = 60.0;
+        let mut early_ult = NetInput::empty();
+        early_ult.set(NetInput::BTN_ULTIMATE, true);
+        engine.step(&[early_ult, NetInput::empty()]);
+        assert_eq!(engine.fighters[0].transform_timer, 0, "Ultimate must not trigger before 100%");
+        assert_eq!(engine.fighters[0].attack_timer, 0, "Uncharged Ultimate must NOT hijack into Up-Special");
+        // Release button for 1 frame before next press
+        engine.step(&[NetInput::empty(), NetInput::empty()]);
+
+        // 1. Activate Néstor Modo Alien (Phase 2) at 100%
         engine.fighters[0].ult_meter = 100.0;
         let mut ult = NetInput::empty();
         ult.set(NetInput::BTN_ULTIMATE, true);
@@ -215,25 +225,23 @@ mod tests {
             engine.step(&[NetInput::empty(), NetInput::empty()]);
         }
 
-        // 2. Neutral attack in Modo Alien upgrades to Onda Calígulas (4 piercing notes!)
+        // 2. Neutral attack in Modo Alien upgrades to Onda Calígulas (4 piercing notes!) even if UP is held!
         let mut spec = NetInput::empty();
         spec.set(NetInput::BTN_SPECIAL, true);
+        spec.set(NetInput::BTN_UP, true);
         engine.step(&[spec, NetInput::empty()]);
         assert_eq!(engine.projectiles.len(), 4, "Onda Calígulas spawns 4 piercing notes");
         assert!(engine.projectiles[0].pierce, "Onda Calígulas notes must pierce");
 
-        // Wait for Onda Calígulas cooldown + Beast Drive window
-        for _ in 0..75 {
+        // 3. Pressing Ultimate again while already transformed stays pure (does NOT cancel transform!)
+        for _ in 0..45 {
             engine.step(&[NetInput::empty(), NetInput::empty()]);
         }
-        engine.projectiles.clear();
-
-        // 3. Pressing Ultimate again in Phase 2 unleashes Sinfonía Calígulas Beast Drive!
-        let mut drive = NetInput::empty();
-        drive.set(NetInput::BTN_ULTIMATE, true);
-        engine.step(&[drive, NetInput::empty()]);
-        assert_eq!(engine.fighters[0].transform_timer, 0, "Beast Drive consumes Phase 2 bar");
-        assert_eq!(engine.projectiles.len(), 7, "Sinfonía Calígulas spawns 7 piercing fan notes");
+        let prev_timer = engine.fighters[0].transform_timer;
+        let mut re_ult = NetInput::empty();
+        re_ult.set(NetInput::BTN_ULTIMATE, true);
+        engine.step(&[re_ult, NetInput::empty()]);
+        assert!(engine.fighters[0].transform_timer >= prev_timer.saturating_sub(2), "Pure Button 4 must not cancel Phase 2");
     }
 
     #[test]

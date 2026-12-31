@@ -913,10 +913,17 @@ impl crate::engine::MatchEngine {
                 if f.input_buf.jump > 0 && (can_ground_jump || f.jumps_left > 0) {
                     let is_air_jump = !can_ground_jump;
                     let jump_mult = if f.speed_buff_timer > 0 { 1.14 } else { 1.0 };
-                    f.vy = -f.stats.jump_power
-                        * 1.13
-                        * jump_mult
-                        * if is_air_jump { 0.93 } else { 1.0 };
+                    // Final air jump gets a strong vertical recovery boost so the Jump button alone
+                    // always handles comfortable recovery back to the stage (pure 4-button layout!)
+                    let is_final_air_jump = is_air_jump && f.jumps_left <= 1;
+                    let air_jump_mult = if is_final_air_jump {
+                        1.06
+                    } else if is_air_jump {
+                        0.95
+                    } else {
+                        1.0
+                    };
+                    f.vy = -f.stats.jump_power * 1.13 * jump_mult * air_jump_mult;
                     f.grounded = false;
                     f.coyote_timer = 0;
                     f.standing_platform = None;
@@ -964,25 +971,19 @@ impl crate::engine::MatchEngine {
                     }
                 }
 
-                // 3-Attack System (Basic / Unique / Special-Ultimate + Bloody Roar Beast Drive in Phase 2!)
+                // Pure 4-Button Combat System (1 Button = 1 Single Pure Function!):
+                //   1. BTN_ATTACK   -> Basic melee combo (1-2-3 + directional)
+                //   2. BTN_SPECIAL  -> ALWAYS Unique Attack (NEVER hijacked by Up-Special in midair!)
+                //   3. BTN_JUMP     -> Jump & multi-jump recovery
+                //   4. BTN_ULTIMATE -> ONLY Bloody Roar Phase 2 Transformation at 100% (does nothing while charging!)
                 if f.attack_timer == 0 {
                     if f.input_buf.ultimate > 0 {
-                        let can_beast_drive = f.transform_timer > 60 && f.cooldowns.ultimate <= 4.1;
-                        if (f.ult_meter >= 100.0 && f.cooldowns.ultimate == 0.0) || can_beast_drive {
-                            f.input_buf.ultimate = 0;
+                        f.input_buf.ultimate = 0;
+                        if f.transform_timer == 0 && f.ult_meter >= 100.0 && f.cooldowns.ultimate == 0.0 {
                             power_to_trigger = Some(PowerSlot::Ultimate);
-                        } else if f.cooldowns.up == 0.0 {
-                            f.input_buf.ultimate = 0;
-                            power_to_trigger = Some(PowerSlot::Up);
                         }
-                    } else if f.input_buf.up_special > 0 && f.cooldowns.up == 0.0 {
-                        f.input_buf.up_special = 0;
-                        power_to_trigger = Some(PowerSlot::Up);
                     } else if f.input_buf.special > 0 {
-                        if input.up && !f.grounded && f.cooldowns.up == 0.0 {
-                            f.input_buf.special = 0;
-                            power_to_trigger = Some(PowerSlot::Up);
-                        } else if f.cooldowns.neutral == 0.0 {
+                        if f.cooldowns.neutral == 0.0 {
                             f.input_buf.special = 0;
                             power_to_trigger = Some(PowerSlot::Neutral);
                         }
@@ -1098,8 +1099,8 @@ impl crate::engine::MatchEngine {
                         pan,
                     });
                 }
-                if f.step_dust_cooldown == 0 && f.vx.abs() > 3.6 {
-                    f.step_dust_cooldown = 16;
+                if f.step_dust_cooldown == 0 && f.vx.abs() > 3.1 {
+                    f.step_dust_cooldown = 7;
                     self.vfx_events.push(VfxEvent::FootDust {
                         x: f.x,
                         y: f.y + f.h * 0.5,
