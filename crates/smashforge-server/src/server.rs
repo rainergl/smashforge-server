@@ -621,18 +621,38 @@ async fn handle_tcp_connection(
     conn_id: u64,
     event_tx: mpsc::UnboundedSender<ServerEvent>,
 ) {
-    let mut peek_buf = [0u8; 512];
-    let n = match tokio::time::timeout(Duration::from_secs(5), stream.peek(&mut peek_buf)).await {
-        Ok(Ok(n)) if n > 0 => n,
-        _ => return,
-    };
+    // Peek full HTTP request headers (Render / Cloudflare proxies easily send >1 KB of headers
+    // before `Upgrade: websocket` and `Sec-WebSocket-Key:`).
+    let mut peek_buf = [0u8; 8192];
+    let n;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let rem = deadline.saturating_duration_since(Instant::now());
+        if rem.is_zero() {
+            return;
+        }
+        match tokio::time::timeout(rem, stream.peek(&mut peek_buf)).await {
+            Ok(Ok(read_n)) if read_n > 0 => {
+                if peek_buf[..read_n].windows(4).any(|w| w == b"\r\n\r\n")
+                    || read_n == peek_buf.len()
+                {
+                    n = read_n;
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            _ => return,
+        }
+    }
     let head = String::from_utf8_lossy(&peek_buf[..n]).to_ascii_lowercase();
-    if head.starts_with("get ") && !head.contains("upgrade: websocket") {
+    let is_ws_upgrade = head.contains("sec-websocket-key:")
+        || (head.contains("upgrade:") && head.contains("websocket"));
+    if (head.starts_with("get ") || head.starts_with("head ")) && !is_ws_upgrade {
         let body = "SMASH FORGE Server OK";
         let resp = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             body.len(),
-            body
+            if head.starts_with("head ") { "" } else { body }
         );
         let _ = stream.write_all(resp.as_bytes()).await;
         let _ = stream.shutdown().await;
