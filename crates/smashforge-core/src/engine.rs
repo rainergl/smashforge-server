@@ -329,6 +329,38 @@ impl MatchEngine {
             self.update_fighter(idx, resolved);
         }
 
+        // Separación física suave entre cuerpos (pushbox estilo Smash / inspiracion 2) para evitar atravesarse como fantasmas
+        for i in 0..fighter_count {
+            for j in (i + 1)..fighter_count {
+                let (fi, fj) = (&self.fighters[i], &self.fighters[j]);
+                if fi.eliminated
+                    || fj.eliminated
+                    || fi.dodge_timer > 0
+                    || fj.dodge_timer > 0
+                    || fi.dash_strike_timer > 0
+                    || fj.dash_strike_timer > 0
+                    || fi.anim_state == AnimState::Tumble
+                    || fj.anim_state == AnimState::Tumble
+                {
+                    continue;
+                }
+                let min_sep = (fi.w + fj.w) * 0.44;
+                let max_dy = (fi.h + fj.h) * 0.44;
+                let dx = fj.x - fi.x;
+                let dy = (fj.y - fi.y).abs();
+                if dy < max_dy && dx.abs() < min_sep {
+                    let dir = if dx.abs() < 0.01 {
+                        if fi.facing >= 0 { 1.0 } else { -1.0 }
+                    } else {
+                        dx.signum()
+                    };
+                    let push = ((min_sep - dx.abs()) * 0.34).min(7.5);
+                    self.fighters[i].x -= dir * push * 0.5;
+                    self.fighters[j].x += dir * push * 0.5;
+                }
+            }
+        }
+
         self.update_projectiles();
         self.update_beams();
         self.update_shockwaves();

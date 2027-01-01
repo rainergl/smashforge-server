@@ -439,8 +439,9 @@ impl crate::engine::MatchEngine {
                 }
             }
 
-            let target_yaw = if f.facing > 0 { 1.02 } else { -1.02 };
-            f.visual_yaw += (target_yaw - f.visual_yaw) * 0.28;
+            // Perfil de pelea lateral nítido (~74.5°) para que puños, patadas y guardia se lean en silueta clara
+            let target_yaw = if f.facing > 0 { 1.30 } else { -1.30 };
+            f.visual_yaw += (target_yaw - f.visual_yaw) * 0.34;
             f.squash_x += (1.0 - f.squash_x) * 0.18;
             f.squash_y += (1.0 - f.squash_y) * 0.18;
 
@@ -1001,13 +1002,13 @@ impl crate::engine::MatchEngine {
             self.start_melee_attack(idx, input);
         }
 
-        // Active melee attack frames
+        // Active melee attack frames (sincronizados exactamente con el snap 1-frame de skeleton.rs!)
         let check_melee = {
             let f = &mut self.fighters[idx];
             if f.attack_timer > 0 {
                 f.attack_timer -= 1;
                 let progress = 1.0 - (f.attack_timer as f64) / (f.attack_duration.max(1) as f64);
-                f.attack_kind != Some(AttackKind::Power) && (0.10..=0.78).contains(&progress)
+                f.attack_kind != Some(AttackKind::Power) && (0.15..=0.70).contains(&progress)
             } else {
                 false
             }
@@ -1136,20 +1137,27 @@ impl crate::engine::MatchEngine {
         let kind;
         if input.up {
             kind = AttackKind::Up;
-            f.attack_duration = 19;
+            f.attack_duration = 20;
             f.combo_step = 0;
             f.combo_window = 0;
         } else if input.down && !f.grounded {
             kind = AttackKind::Down;
-            f.attack_duration = 21;
+            f.attack_duration = 22;
             f.combo_step = 0;
             f.combo_window = 0;
-        } else if f.vx.abs() > 4.6 && f.combo_window == 0 {
+        } else if !f.grounded {
+            // Ataque aéreo frontal: patada voladora dedicada en el aire!
             kind = AttackKind::Forward;
-            f.attack_duration = 22;
-            f.vx += (f.facing as f32) * 5.2;
+            f.attack_duration = 20;
+            f.vx += (f.facing as f32) * 3.6;
+            f.combo_step = 0;
+            f.combo_window = 0;
+        } else if f.vx.abs() > 4.8 && f.combo_window == 0 {
+            kind = AttackKind::Forward;
+            f.attack_duration = 21;
+            f.vx += (f.facing as f32) * 5.8;
             f.combo_step = 1;
-            f.combo_window = 32;
+            f.combo_window = 36;
             self.vfx_events.push(VfxEvent::WindRibbon {
                 x: f.x,
                 y: f.y,
@@ -1167,28 +1175,31 @@ impl crate::engine::MatchEngine {
             f.combo_step = next_step;
             match next_step {
                 1 => {
+                    // Golpe 1: Jab recto rápido con paso adelante que traba al rival para encadenar combo
                     kind = AttackKind::Jab;
-                    f.attack_duration = 12;
-                    f.combo_window = 32;
-                    f.vx += (f.facing as f32) * 2.4;
+                    f.attack_duration = 14;
+                    f.combo_window = 38;
+                    f.vx += (f.facing as f32) * 3.4;
                 }
                 2 => {
+                    // Golpe 2: Cruzado izquierdo con giro de cintura preparando el remate
                     kind = AttackKind::Combo2;
-                    f.attack_duration = 14;
-                    f.combo_window = 34;
-                    f.vx += (f.facing as f32) * 3.8;
+                    f.attack_duration = 16;
+                    f.combo_window = 40;
+                    f.vx += (f.facing as f32) * 4.4;
                 }
                 _ => {
+                    // Golpe 3: Patada Alta / Giratoria rematadora con gran alcance y empuje explosivo!
                     kind = AttackKind::Combo3;
-                    f.attack_duration = 20;
+                    f.attack_duration = 23;
                     f.combo_window = 0;
                     f.combo_step = 0;
-                    f.vx += (f.facing as f32) * 6.0;
+                    f.vx += (f.facing as f32) * 6.4;
                     self.vfx_events.push(VfxEvent::WindRibbon {
-                        x: f.x + (f.facing as f32) * 16.0,
+                        x: f.x + (f.facing as f32) * 18.0,
                         y: f.y,
                         r: 26.0,
-                        grow: 62.0,
+                        grow: 64.0,
                         color: 0xFDE047,
                         thick: 7.0,
                     });
@@ -1256,43 +1267,43 @@ impl crate::engine::MatchEngine {
                 color: f.accent_color,
             },
             Some(AttackKind::Combo3) => MeleeHitbox {
-                x: if f.facing > 0 { f.x - 6.0 } else { f.x - reach - 28.0 },
-                y: f.y - f.h * 0.56,
-                w: reach + 34.0,
-                h: f.h * 1.06,
+                x: if f.facing > 0 { f.x - 4.0 } else { f.x - reach - 34.0 },
+                y: f.y - f.h * 0.60,
+                w: reach + 38.0,
+                h: f.h * 1.10,
                 damage: (13.0 * atk_mult).round(),
-                kb: 1.38 * kb_mult,
-                angle: if f.facing > 0 { -0.52 } else { pi + 0.52 },
+                kb: 1.44 * kb_mult,
+                angle: if f.facing > 0 { -0.48 } else { pi + 0.48 },
                 color: 0xFACC15,
             },
             Some(AttackKind::Combo2) => MeleeHitbox {
-                x: if f.facing > 0 { f.x } else { f.x - reach - 12.0 },
-                y: f.y - f.h * 0.44,
-                w: reach + 12.0,
-                h: f.h * 0.86,
+                x: if f.facing > 0 { f.x } else { f.x - reach - 18.0 },
+                y: f.y - f.h * 0.46,
+                w: reach + 18.0,
+                h: f.h * 0.88,
                 damage: (8.0 * atk_mult).round(),
-                kb: 0.74 * kb_mult,
-                angle: if f.facing > 0 { -0.28 } else { pi + 0.28 },
+                kb: 0.46 * kb_mult,
+                angle: if f.facing > 0 { -0.18 } else { pi + 0.18 },
                 color: 0x38BDF8,
             },
             Some(AttackKind::Forward) => MeleeHitbox {
-                x: if f.facing > 0 { f.x } else { f.x - reach - 22.0 },
+                x: if f.facing > 0 { f.x } else { f.x - reach - 26.0 },
                 y: f.y - f.h * 0.48,
-                w: reach + 22.0,
-                h: f.h * 0.92,
+                w: reach + 26.0,
+                h: f.h * 0.94,
                 damage: (11.0 * atk_mult).round(),
-                kb: 1.15 * kb_mult,
-                angle: if f.facing > 0 { -0.45 } else { pi + 0.45 },
+                kb: 1.18 * kb_mult,
+                angle: if f.facing > 0 { -0.44 } else { pi + 0.44 },
                 color: f.accent_color,
             },
             _ => MeleeHitbox {
-                x: if f.facing > 0 { f.x } else { f.x - reach },
-                y: f.y - f.h * 0.38,
-                w: reach,
-                h: f.h * 0.78,
+                x: if f.facing > 0 { f.x } else { f.x - reach - 10.0 },
+                y: f.y - f.h * 0.40,
+                w: reach + 10.0,
+                h: f.h * 0.80,
                 damage: (6.0 * atk_mult).round(),
-                kb: 0.56 * kb_mult,
-                angle: if f.facing > 0 { -0.22 } else { pi + 0.22 },
+                kb: 0.36 * kb_mult,
+                angle: if f.facing > 0 { -0.14 } else { pi + 0.14 },
                 color: f.accent_color,
             },
         };
@@ -1970,18 +1981,34 @@ impl crate::engine::MatchEngine {
             if tiger_super_armor {
                 f.vx += angle.cos() * (launch_speed * 0.25);
             } else {
-                f.vx = angle.cos() * launch_speed;
-                f.vy = angle.sin() * launch_speed - if angle.sin() > 0.5 { 0.0 } else { 2.6 };
-                f.grounded = false;
-                f.standing_platform = None;
-                f.hitstun = ((launch_speed * 1.95).round() as u16).clamp(10, 60);
+                // Los golpes ligeros de combo (Jab / Combo2) a porcentaje bajo-medio traban al rival a distancia
+                // de combo real en vez de mandarlo lejos antes de que entre la patada rematadora!
+                let combo_linker = kb_scale <= 0.56 && launch_speed < 9.5;
+                f.vx = angle.cos() * launch_speed * if combo_linker { 0.68 } else { 1.0 };
+                let up_lift = if angle.sin() > 0.5 {
+                    0.0
+                } else if combo_linker {
+                    0.95
+                } else {
+                    2.6
+                };
+                f.vy = angle.sin() * launch_speed - up_lift;
+                if !combo_linker {
+                    f.grounded = false;
+                    f.standing_platform = None;
+                }
+                f.hitstun = if combo_linker {
+                    ((launch_speed * 2.25).round() as u16).clamp(16, 26)
+                } else {
+                    ((launch_speed * 1.95).round() as u16).clamp(12, 60)
+                };
             }
         }
 
         let heavy = damage >= 13.0 || launch_speed >= 18.0;
-        let medium = !heavy && (damage >= 9.0 || launch_speed >= 11.0);
-        self.hitstop = self.hitstop.max(if heavy { 7 } else { 3 });
-        self.shake = self.shake.max(if heavy { 12.0 } else { 4.5 });
+        let medium = !heavy && (damage >= 8.0 || launch_speed >= 10.5);
+        self.hitstop = self.hitstop.max(if heavy { 7 } else if medium { 4 } else { 3 });
+        self.shake = self.shake.max(if heavy { 12.0 } else if medium { 6.0 } else { 4.2 });
         if heavy {
             self.camera_punch = self.camera_punch.max(0.09);
         }
